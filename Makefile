@@ -1,16 +1,23 @@
-all: main
+CC = gcc
+CFLAGS ?= -std=c11 -Wall -Wextra -Wpedantic -O2
 
-CC = clang
-override CFLAGS += -g -Wno-everything -pthread -lm
+ifeq ($(OS),Windows_NT)
+EXEEXT = .exe
+endif
 
-SRCS = $(shell find . -name '.ccls-cache' -type d -prune -o -type f -name '*.c' -print)
-HEADERS = $(shell find . -name '.ccls-cache' -type d -prune -o -type f -name '*.h' -print)
+.PHONY: all clean
 
-main: $(SRCS) $(HEADERS)
-	$(CC) $(CFLAGS) $(SRCS) -o "$@"
+all: main$(EXEEXT)
 
-main-debug: $(SRCS) $(HEADERS)
-	$(CC) $(CFLAGS) -O0 $(SRCS) -o "$@"
+main$(EXEEXT): main.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LDFLAGS) $(LDLIBS) -o $@
+
+main-debug$(EXEEXT): main.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -O0 -g $< $(LDFLAGS) $(LDLIBS) -o $@
 
 clean:
-	rm -f main main-debug
+ifeq ($(OS),Windows_NT)
+	powershell -NoProfile -Command "Remove-Item -LiteralPath 'main.exe','main-debug.exe' -ErrorAction SilentlyContinue"
+else
+	$(RM) main main-debug
+endif

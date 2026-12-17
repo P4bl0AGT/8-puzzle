@@ -1,116 +1,34 @@
-## Descripción del Programa
-Este programa permite desde un estado inicial de un tablero del juego 8-puzzle, encontrar la solucion de este tablero utilizando dos mecanismos de busqueda (DFS y BFS).
+# 8-puzzle
 
-## Como compilar y ejecutar
-Dado que el sistema está diseñado para ser accesible y fácil de probar, recomendamos usar [Repl.it](http://repl.it/) para una rápida configuración y ejecución. Sigue estos pasos para comenzar:
+Solucionador de consola en C para un tablero de 3 × 3. Lee una permutación de los números del 0 al 8 y muestra los movimientos del espacio vacío hasta alcanzar la meta. El `0` representa la casilla vacía.
 
-1. Visita [Repl.it](https://repl.it/).
-2. Crea una nueva cuenta o inicia sesión si ya tienes una.
-3. Una vez en tu dashboard, selecciona "New Repl" y elige "Import from GitHub".
-4. Pega la URL del repositorio: `https://github.com/P4bl0AGT/8-puzzle`.
-5. [Repl.it](http://repl.it/) clonará el repositorio y preparará un entorno de ejecución.
-6. Presiona el botón "Run" para compilar y ejecutar la aplicación.
+## Compilar y ejecutar
 
-# Funcionalidades
+Con GCC o Clang y GNU Make, desde la raíz del repositorio.
 
-## Funcionando correctamente:
-* (1) Búsqueda en Profundidad
-* (2) Buscar en Anchura
-* (3) Salir
+```bash
+make
+./main
+```
 
-## Problemas conocidos:
-* Existen algunos puzzles que la solucion esta en una profundidad muy grande por ende el programa se cae al no tener mas memoria para almacenar los nodos, por ejemplo el tablero
-|8 0 6 5 4 7 2 3 1| con la busqueda en BFS el programa se cae,
+En Windows con MinGW, ejecuta `mingw32-make` y luego `.\main.exe` en PowerShell. El tablero predeterminado se lee de `puzzle.txt`. También puedes ejecutar `./main otro-tablero.txt` o `.\main.exe otro-tablero.txt` en Windows.
 
-## A mejorar:
-* Mejorar el manejo de memoria
-* Crear una interfaz mas amigable con el usuario.
-* Implementar el algoritmo para la busqueda "Buscar Mejor Primero"
+El archivo debe contener exactamente nueve números distintos entre 0 y 8, separados por espacios o saltos de línea. Por ejemplo, este tablero se resuelve en 12 movimientos.
 
-# Ejemplo de uso
+```text
+0 2 8
+1 3 4
+6 5 7
+```
 
-## Menú
+## Algoritmos
 
-* Al comenzar el programa se mostrará un menú en el cual aparecerán todas las opciones que se pueden seleccionar en este programa
+| Opción | Búsqueda | Cómo funciona |
+| --- | --- | --- |
+| 1 | Profundidad (DFS) | Aumenta el límite de profundidad hasta encontrar la solución. En cada iteración, vuelve a expandir un tablero solo si llega con más profundidad disponible. |
+| 2 | Anchura (BFS) | Explora cada tablero alcanzable una vez. Conserva los estados padres para reconstruir el camino de longitud mínima. |
+| 3 | Salir | Cierra el programa. |
 
-````
-========================================
-       Escoga método de búsqueda
-========================================
-(1) Búsqueda en Profundidad
-(2) Buscar en Anchura
-(3) Salir
-Ingrese una opción:
-````
+Los movimientos indican hacia dónde se mueve el `0`. La meta es `0 1 2 / 3 4 5 / 6 7 8`. Antes de empezar, el programa usa la paridad de inversiones para detectar tableros sin solución.
 
-## Búsqueda en Produndidad
-
-* Esta opcion va a buscar la solucion a tu tablero a traves de la busqueda en profundidad, para una vez encontrada la solucion entregar al usuario los movimientos que tuvo que hacer para llegar desde el estado inicial hasta el estado final del tablero.
-
-````
-ESTADO INICIAL:
-0 2 8 
-1 3 4 
-6 5 7 
-
-MOVER ABAJO
-MOVER DERECHA
-MOVER DERECHA
-MOVER ARRIBA
-MOVER IZQUIERDA
-MOVER IZQUIERDA
-MOVER ABAJO
-MOVER DERECHA
-MOVER ABAJO
-MOVER DERECHA
-MOVER ARRIBA
-MOVER IZQUIERDA
-MOVER IZQUIERDA
-MOVER ARRIBA
-
-ESTADO FINAL:
-0 1 2 
-3 4 5 
-6 7 8 
-
-PRESIONA UNA TECLA PARA CONTINUAR
-````
-
-## Búsqueda en Anchura
-
-* Esta opcion va a buscar la solucion a tu tablero a traves de la busqueda en enchura, para una vez encontrada la solucion entregar al usuario los movimientos que tuvo que hacer para llegar desde el estado inicial hasta el estado final del tablero.
-
-````
-ESTADO INICIAL:
-0 2 8 
-1 3 4 
-6 5 7 
-
-MOVER ABAJO
-MOVER DERECHA
-MOVER DERECHA
-MOVER ARRIBA
-MOVER IZQUIERDA
-MOVER ABAJO
-MOVER ABAJO
-MOVER DERECHA
-MOVER ARRIBA
-MOVER IZQUIERDA
-MOVER ARRIBA
-MOVER IZQUIERDA
-
-ESTADO FINAL:
-0 1 2 
-3 4 5 
-6 7 8 
-
-PRESIONA UNA TECLA PARA CONTINUAR
-````
-
-## Ssalir
-
-* Con esta opcion vamos a salir del programa.
-
-````
-Hasta la proxima :D 
-````
+Probado con GCC 13.2.0, incluidos tableros resueltos, casos de 31 movimientos y entradas inválidas.

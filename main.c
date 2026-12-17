@@ -1,358 +1,292 @@
+#include <ctype.h>
+#include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <stdbool.h>
-#include "tdas/list.h"
-#include "tdas/queue.h"
-#include "tdas/stack.h"
+#include <string.h>
 
-//ESTRUCTURA DE MIS ESTADOS
-typedef struct
-{
-  int tablero[3][3];
-  int iVacio;
-  int jVacio;
-  int profundidad;
-  List *acciones;
-  int movimientos[4];
-  int clave;
-} tipoEstado;
+enum {
+    SIDE = 3,
+    TILES = SIDE * SIDE,
+    PERMUTATIONS = 362880,
+    REACHABLE_BOARDS = PERMUTATIONS / 2,
+    MAX_SOLUTION = 31
+};
 
-//FUNCION QUE CALCULA UNA CLAVE UNICA PARA CADA TABLERO
-int calcularClave(tipoEstado *estado)
+typedef enum { UP, DOWN, LEFT, RIGHT, MOVE_COUNT } Move;
+typedef enum { FOUND, NOT_FOUND, OUT_OF_MEMORY } SearchResult;
+
+typedef struct {
+    uint8_t tiles[TILES];
+    uint8_t blank;
+} Board;
+
+typedef struct {
+    Move moves[MAX_SOLUTION];
+    int length;
+} Solution;
+
+typedef struct {
+    Board board;
+    int parent;
+    Move move;
+} Node;
+
+static const uint8_t goal[TILES] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
+static const int row_steps[MOVE_COUNT] = {-1, 1, 0, 0};
+static const int col_steps[MOVE_COUNT] = {0, 0, -1, 1};
+static const char *const move_names[MOVE_COUNT] = {
+    "ARRIBA", "ABAJO", "IZQUIERDA", "DERECHA"
+};
+
+static bool load_board(const char *path, Board *board)
 {
-  int numero = 0;
-  int exponente = 1;
-  for(int i = 0 ; i < 3 ; i++)
-    for(int j = 0 ; j < 3 ; j++)
-    {
-      numero += estado->tablero[i][j] * exponente;
-      exponente *= 10;
+    FILE *file = fopen(path, "r");
+    if (file == NULL) {
+        fprintf(stderr, "No se pudo abrir %s.\n", path);
+        return false;
     }
-  return numero;
-}
 
-//FUNCION QUE INICIALIZA UN ESTADO CON 0
-tipoEstado *iniciarEstado()
-{
-  tipoEstado *estado = (tipoEstado *) malloc(sizeof(tipoEstado));
-  estado->iVacio = 0;
-  estado->jVacio = 0;
-  estado->profundidad = 0;
-  estado->acciones = list_create();
-  for(int i = 0 ; i < 4 ; i++)
-    estado->movimientos[i] = 0;
-  return estado;
-}
-
-//FUNCION QUE CALCULA EN QUE POSICION SE ENCUENTRA EL 0 DEL TABLERO
-void calcularCasillaVacia(tipoEstado *estado)
-{
-  for(int i = 0 ; i < 3 ; i++)
-      for(int j = 0 ; j < 3 ; j++)
-      {
-        if(estado->tablero[i][j] == 0)
-        {
-          estado->iVacio = i;
-          estado->jVacio = j;
-          return;
+    bool used[TILES] = {false};
+    char token[64];
+    for (int i = 0; i < TILES; ++i) {
+        if (fscanf(file, "%63s", token) != 1) {
+            break;
         }
-      }
-}
-
-//FUNCION QUE CALCULA LOS MOVIMIENTOS VALIDOS DEL TABLERO
-void calcularMovimientosValidos(tipoEstado *estado)
-{
-  if(estado->iVacio > 0) //SE PUEDE MOVER EL BLOQUE DE ARRIBA HACIA LA POSICION VACIA
-    estado->movimientos[0] += 1;
-  if(estado->iVacio < 2) //SE PUEDE MOVER EL BLOQUE DE ABAJO HACIA LA POSICION VACIA
-    estado->movimientos[1] += 1;
-  if(estado->jVacio > 0) //SE PUEDE MOVER EL BLOQUE DE IZQUIERDA HACIA LA POSICION VACIA
-    estado->movimientos[2] += 1;
-  if(estado->jVacio < 2) //SE PUEDE MOVER EL BLOQUE DE DERECHA HACIA LA POSICION VACIA
-    estado->movimientos[3] += 1;
-}
-
-//FUNCION QUE IMPRIME EN PANTALLA EL TABLERO
-void mostrarEstado(tipoEstado *estado)
-{
-  for(int i = 0 ; i < 3 ; i++)
-  {
-    for(int j = 0 ; j < 3 ; j++)
-      printf("%i ", estado->tablero[i][j]);
-    printf("\n");
-  }
-  printf("\n");
-}
-
-//FUNCION QUE GENERA UN NUEVO ESTADO CON UN NUEVO TABLERO A PARTIR DE UN ESTADO ENTREGADO Y UN MOVIMIENTO VALIDO
-void moverBloque(tipoEstado *estado, int movimiento)
-{
-  int iVacio = estado->iVacio;
-  int jVacio = estado->jVacio;
-  //
-  if(movimiento == 0) //MOVER EL BLOQUE DE ARRIBA AL ESPACIO VACIO
-  {
-    estado->tablero[iVacio][jVacio] = estado->tablero[iVacio-1][jVacio]; //EL BLOQUE VACIO DARLE EL VALOR DEL ADYACENTE CORRESPONDIENTE
-    estado->tablero[iVacio-1][jVacio] = 0; //EL BLOQUE ADYACENTE DARLE EL VALOR DE 0
-    estado->iVacio--;//MODIFICAR LA CASILLA VACIA
-    estado->movimientos[1] = -1;//ANULAR MOVIMIENTO PARA QUE NO VUELVA AL ESTADO ANTERIOR
-  }
-  else if(movimiento == 1) //MOVER EL BLOQUE DE ABAJO AL ESPACIO VACIO
-  {
-    estado->tablero[iVacio][jVacio] = estado->tablero[iVacio+1][jVacio];//EL BLOQUE VACIO DARLE EL VALOR DEL ADYACENTE CORRESPONDIENTE
-    estado->tablero[iVacio+1][jVacio] = 0;//EL BLOQUE ADYACENTE DARLE EL VALOR DE 0
-    estado->iVacio++;//MODIFICAR LA CASILLA VACIA
-    estado->movimientos[0] = -1;//ANULAR MOVIMIENTO PARA QUE NO VUELVA AL ESTADO ANTERIOR
-  }
-  else if(movimiento == 2) //MOVER EL BLOQUE DE ABAJO AL ESPACIO VACIO
-  {
-    estado->tablero[iVacio][jVacio] = estado->tablero[iVacio][jVacio-1];//EL BLOQUE VACIO DARLE EL VALOR DEL ADYACENTE CORRESPONDIENTE
-    estado->tablero[iVacio][jVacio-1] = 0;//EL BLOQUE ADYACENTE DARLE EL VALOR DE 0
-    estado->jVacio--;//MODIFICAR LA CASILLA VACIA
-    estado->movimientos[3] = -1;//ANULAR MOVIMIENTO PARA QUE NO VUELVA AL ESTADO ANTERIOR
-  }
-  else if(movimiento == 3) //MOVER EL BLOQUE DE ABAJO AL ESPACIO VACIO
-  {
-    estado->tablero[iVacio][jVacio] = estado->tablero[iVacio][jVacio+1];//EL BLOQUE VACIO DARLE EL VALOR DEL ADYACENTE CORRESPONDIENTE
-    estado->tablero[iVacio][jVacio+1] = 0;//EL BLOQUE ADYACENTE DARLE EL VALOR DE 0
-    estado->jVacio++;//MODIFICAR LA CASILLA VACIA
-    estado->movimientos[2] = -1;//ANULAR MOVIMIENTO PARA QUE NO VUELVA AL ESTADO ANTERIOR
-  }
-  
-  //AGREGAR LA ACCION CORRESPONDIENTE A LA LISTA DE ACCIONES
-  int *accion = malloc(sizeof(int));
-  *accion = movimiento;
-  list_pushBack(estado->acciones, accion);
-}
-
-//FUNCION QUE OBTIENE LOS NODOS ADYACENTES DE UN ESTADO
-List *obtenerAdyacentes(tipoEstado *estado)
-{
-  //SE CREA LA LISTA
-  List *lista = list_create();
-  for(int i = 0 ; i < 4 ; i++)
-  {
-    //SI EL MOVIMIENTO ES VALIDO
-    if(estado->movimientos[i] == 1)
-    {
-      //GENERAMOS UN ESTADO VACIO
-      tipoEstado *nuevoEstado = iniciarEstado();
-      //COPIAMOS EL TABLERO
-      for(int j = 0 ; j < 3 ; j++)
-        for(int k = 0 ; k < 3 ; k++)
-            nuevoEstado->tablero[j][k] = estado->tablero[j][k];
-      //COPIAMOS LOS PARAMETROS DEL ANTIGUO TABLERO
-      nuevoEstado->iVacio = estado->iVacio;
-      nuevoEstado->jVacio = estado->jVacio;
-      //AUMENTAMOS LA PROFUNDIDAD
-      nuevoEstado->profundidad = estado->profundidad + 1;
-      // CREAMOS UNA LISTA AUX PARA COPIAR LAS ACCIONES DEL ANTIGUO ESTADO AL ACTUAL
-      List *listAux = estado->acciones;
-      int *accionAux = list_first(listAux);
-      // CODIGO PARA COPIAR LA LISTA DEL ANTIGUO ESTADO AL NUEVO ESTADO
-      while(accionAux != NULL)
-      {
-        int *accionCopia = malloc(sizeof(int));
-        *accionCopia = *accionAux;
-        list_pushBack(nuevoEstado->acciones, accionCopia);
-        accionAux = list_next(listAux);
-      }
-     // MOVEMOS LOS BLOQUES CORRESPONDIENTES AL MOVIMIENTO, CALCULAMOS LOS MOVIMIENTOS VALIDOS Y LE CALCULAMOS LA CLAVE
-      moverBloque(nuevoEstado, i);
-      calcularMovimientosValidos(nuevoEstado);
-      nuevoEstado->clave = calcularClave(nuevoEstado);
-      //METEMOS EL ESTADO ADYACENTE A LA LISTA
-      list_pushBack(lista, nuevoEstado);
-      
+        char *end;
+        long value = strtol(token, &end, 10);
+        if (end == token || *end != '\0' || value < 0 || value >= TILES || used[value]) {
+            break;
+        }
+        used[value] = true;
+        board->tiles[i] = (uint8_t)value;
+        if (value == 0) {
+            board->blank = (uint8_t)i;
+        }
+        if (i == TILES - 1 && fscanf(file, "%63s", token) == EOF && !ferror(file)) {
+            fclose(file);
+            return true;
+        }
     }
-  }
-  //RETORNAMOS LA LISTA
-  return lista;
+
+    fclose(file);
+    fprintf(stderr, "Tablero inválido: se necesitan los números del 0 al 8, sin repetir.\n");
+    return false;
 }
 
-//FUNCION QUE IMPRIME LAS ACCIONES DE UN ESTADO
-void imprimirAcciones(List *acciones)
+static bool is_solvable(const Board *board)
 {
-  int *accion = (int *)list_first(acciones);
-  while(accion != NULL)
-  {
-    if(*accion == 0)
-      printf("MOVER ARRIBA\n");
-    else if(*accion == 1)
-      printf("MOVER ABAJO\n");
-    else if(*accion == 2)
-      printf("MOVER IZQUIERDA\n");
-    else if(*accion == 3)
-      printf("MOVER DERECHA\n");
-    accion = list_next(acciones);
-  }
+    int inversions = 0;
+    for (int i = 0; i < TILES; ++i) {
+        if (board->tiles[i] == 0) {
+            continue;
+        }
+        for (int j = i + 1; j < TILES; ++j) {
+            if (board->tiles[j] != 0 && board->tiles[i] > board->tiles[j]) {
+                ++inversions;
+            }
+        }
+    }
+    return inversions % 2 == 0;
 }
 
-//FUNCION QUE REVISA SI UN ESTADO ES EL ESTADO FINAL
-bool esEstadoFinal(tipoEstado *estado)
+// El rango de Lehmer asigna una posición distinta a cada permutación.
+static unsigned board_rank(const Board *board)
 {
-  if(estado->clave == 876543210)
+    unsigned rank = 0;
+    for (int i = 0; i < TILES; ++i) {
+        unsigned smaller = 0;
+        for (int j = i + 1; j < TILES; ++j) {
+            if (board->tiles[j] < board->tiles[i]) {
+                ++smaller;
+            }
+        }
+        rank = rank * (unsigned)(TILES - i) + smaller;
+    }
+    return rank;
+}
+
+static bool moved_board(const Board *board, Move move, Board *next)
+{
+    int row = board->blank / SIDE + row_steps[move];
+    int col = board->blank % SIDE + col_steps[move];
+    if (row < 0 || row >= SIDE || col < 0 || col >= SIDE) {
+        return false;
+    }
+    *next = *board;
+    next->blank = (uint8_t)(row * SIDE + col);
+    next->tiles[board->blank] = board->tiles[next->blank];
+    next->tiles[next->blank] = 0;
     return true;
-  return false;
 }
 
-//BUSQUEDA EN PROFUNDIDAD
-bool DFS(tipoEstado *estado, int limite)
+static bool is_goal(const Board *board)
 {
-  //CREAMOS LA PILA
-  Stack *pila = stack_create(pila);
-  //METEMOS EL PRIMER ESTADO EN LA PILA
-  stack_push(pila, estado);
-
-  
-  while(stack_top(pila) != NULL)
-  {
-    //SACAMOS UN ESTADO DE LA PILA
-    tipoEstado *estadoActual = stack_pop(pila);
-    //SI EL ESTADO ES EL FINAL IMPRIMIMOS Y SALIMOS DE LA FUNCION
-    if(esEstadoFinal(estadoActual))
-    {
-      stack_clean(pila);
-      free(pila);
-      imprimirAcciones(estadoActual->acciones);
-      printf("\nESTADO FINAL:\n");
-      mostrarEstado(estadoActual);
-      return true;
-    }
-    //SI EL ESTADO TIENE UNA PROFUNDIDAD MAYOR AL LIMITE PASAMOS AL SIGUIENTE NODO
-    if(estadoActual->profundidad > limite)
-    {
-      continue;
-    }
-    //OBTENEMOS Y AGREGAMOS LOS NODOS ADYACENTES A LA PILA
-    List *listaAdj = obtenerAdyacentes(estadoActual);
-    tipoEstado *estadoAdj = list_first(listaAdj);
-    while(estadoAdj != NULL)
-    {
-      stack_push(pila, estadoAdj);
-      estadoAdj = list_next(listaAdj);
-    }
-    free(estadoAdj);
-    list_clean(listaAdj);
-    free(listaAdj);
-  }
-  stack_clean(pila);
-  free(pila);
-  return false;
+    return memcmp(board->tiles, goal, sizeof goal) == 0;
 }
 
-//BUSQUEDA EN ANCHURA
-void BFS(tipoEstado *estado)
+static SearchResult bfs(const Board *start, Solution *solution)
 {
-  //CREAMOS LA COLA
-  Queue *cola = queue_create(cola);
-  //METEMOS EL PRIMER ESTADO EN LA COLA
-  queue_insert(cola, estado);
-  
-  while(queue_front(cola) != NULL)
-  {
-    //SACAMOS UN ESTADO DE LA COLA
-    tipoEstado *estadoActual = queue_remove(cola);
-    //SI EL ESTADO ES EL FINAL IMPRIMIMOS Y SALIMOS DE LA FUNCION
-    if(esEstadoFinal(estadoActual))
-    {
-      queue_clean(cola);
-      free(cola);
-      imprimirAcciones(estadoActual->acciones);
-      printf("\nESTADO FINAL:\n");
-      mostrarEstado(estadoActual);
-      return;
+    Node *queue = malloc(REACHABLE_BOARDS * sizeof *queue);
+    bool *seen = calloc(PERMUTATIONS, sizeof *seen);
+    if (queue == NULL || seen == NULL) {
+        free(queue);
+        free(seen);
+        return OUT_OF_MEMORY;
     }
 
-    //OBTENEMOS Y AGREGAMOS LOS NODOS ADYACENTES A LA COLA
-    List *listaAdj = obtenerAdyacentes(estadoActual);
-    tipoEstado *estadoAdj = list_first(listaAdj);
-    while(estadoAdj != NULL)
-    {
-      queue_insert(cola, estadoAdj);
-      estadoAdj = list_next(listaAdj);
-    }
-    free(estadoAdj);
-    list_clean(listaAdj);
-    free(listaAdj);
-  }
-  
-  queue_clean(cola);
-  free(cola);
-}
-
-void mostrarMenu()
-{
-  printf("========================================\n");
-  printf("       Escoge método de búsqueda\n");
-  printf("========================================\n");
-  printf("(1) Búsqueda en Profundidad\n");
-  printf("(2) Buscar en Anchura\n");
-  printf("(3) Salir\n");
-  printf("Ingrese una opción: ");
-
-}
-
-int main(void)
-{
-  // INICIAR ESTADO //
-  tipoEstado *estadoInicial = iniciarEstado();
-  FILE *archivo = fopen("puzzle.txt", "r");
-  for(int i = 0 ; i < 3 ; i++)
-    for(int j = 0 ; j < 3 ; j++)
-      fscanf(archivo, "%i", &estadoInicial->tablero[i][j]);
-  fclose(archivo);
-  calcularCasillaVacia(estadoInicial);
-  calcularMovimientosValidos(estadoInicial);
-  estadoInicial->clave = calcularClave(estadoInicial);
-  // INICIAR ESTADO //
-
-  // BUCLE //
-  char opcion;
-  while(1)
-  {
-    //LIMPIAR, IMPRIMIR EL MENU, PEDIRLE LA OPCION AL USUARIO Y MOSTRAR ESTADO INICIAL
-    system("clear");
-    mostrarMenu();
-    fscanf(stdin, "%c", &opcion);
-    while(getchar() != '\n');
-    system("clear");
-    printf("ESTADO INICIAL:\n");
-    mostrarEstado(estadoInicial);
-
-    //BUSQUEDA EN PROFUNDIDAD
-    if(opcion == '1')
-      {
-        bool encontrar = false;
-        int limite = 5;
-        while(!encontrar)
-        {
-          encontrar = DFS(estadoInicial, limite);
-          limite += 5;
+    queue[0] = (Node){ .board = *start, .parent = -1 };
+    seen[board_rank(start)] = true;
+    int tail = 1;
+    SearchResult result = NOT_FOUND;
+    for (int head = 0; head < tail; ++head) {
+        const Node *node = &queue[head];
+        if (is_goal(&node->board)) {
+            solution->length = 0;
+            for (int index = head; queue[index].parent >= 0; index = queue[index].parent) {
+                solution->moves[solution->length++] = queue[index].move;
+            }
+            for (int i = 0, j = solution->length - 1; i < j; ++i, --j) {
+                Move first = solution->moves[i];
+                solution->moves[i] = solution->moves[j];
+                solution->moves[j] = first;
+            }
+            result = FOUND;
+            break;
         }
-      }
 
-      //BUSQUEDA EN ANCHURA
-      else if(opcion == '2')
-        BFS(estadoInicial);
-        
-      //SALIR DEL PROGRAMA
-      else if(opcion == '3')
-        break;
+        for (Move move = UP; move < MOVE_COUNT; ++move) {
+            Board next;
+            if (!moved_board(&node->board, move, &next)) {
+                continue;
+            }
+            unsigned rank = board_rank(&next);
+            if (!seen[rank]) {
+                seen[rank] = true;
+                queue[tail++] = (Node){ .board = next, .parent = head, .move = move };
+            }
+        }
+    }
 
+    free(seen);
+    free(queue);
+    return result;
+}
 
-      //OPCION INVALIDA
-      else
-        system("clear");
+static bool depth_search(const Board *board, int remaining, int depth,
+                         uint8_t best_remaining[], Solution *solution)
+{
+    if (is_goal(board)) {
+        solution->length = depth;
+        return true;
+    }
+    unsigned rank = board_rank(board);
+    if (remaining == 0 || best_remaining[rank] >= remaining) {
+        return false;
+    }
+    // Solo volvemos a expandir un tablero si queda más profundidad disponible.
+    best_remaining[rank] = (uint8_t)remaining;
+    for (Move move = UP; move < MOVE_COUNT; ++move) {
+        Board next;
+        if (moved_board(board, move, &next)) {
+            solution->moves[depth] = move;
+            if (depth_search(&next, remaining - 1, depth + 1, best_remaining, solution)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
 
-    printf("PRESIONA UNA TECLA PARA CONTINUAR");
-    while(getchar() != '\n');
-  }
-  // BUCLE //
-  system("clear");
-  printf("Hasta la proxima :D");
-  list_clean(estadoInicial->acciones);
-  free(estadoInicial->acciones);
-  free(estadoInicial);
-  return 0;
+static SearchResult dfs(const Board *start, Solution *solution)
+{
+    uint8_t *best_remaining = malloc(PERMUTATIONS * sizeof *best_remaining);
+    if (best_remaining == NULL) {
+        return OUT_OF_MEMORY;
+    }
+
+    SearchResult result = NOT_FOUND;
+    for (int limit = 0; limit <= MAX_SOLUTION; ++limit) {
+        memset(best_remaining, 0, PERMUTATIONS * sizeof *best_remaining);
+        if (depth_search(start, limit, 0, best_remaining, solution)) {
+            result = FOUND;
+            break;
+        }
+    }
+    free(best_remaining);
+    return result;
+}
+
+static void print_board(const uint8_t tiles[TILES])
+{
+    for (int i = 0; i < TILES; i += SIDE) {
+        printf("%d %d %d\n", tiles[i], tiles[i + 1], tiles[i + 2]);
+    }
+}
+
+static void run_search(const Board *start, long option)
+{
+    Solution solution;
+    puts("\nESTADO INICIAL:");
+    print_board(start->tiles);
+    SearchResult result = option == 1 ? dfs(start, &solution) : bfs(start, &solution);
+    if (result == OUT_OF_MEMORY) {
+        fputs("No hay memoria suficiente para completar la búsqueda.\n", stderr);
+        return;
+    }
+    if (result == NOT_FOUND) {
+        puts("No se encontró una solución.");
+        return;
+    }
+    printf("\nMovimientos: %d\n", solution.length);
+    for (int i = 0; i < solution.length; ++i) {
+        printf("MOVER %s\n", move_names[solution.moves[i]]);
+    }
+    puts("\nESTADO FINAL:");
+    print_board(goal);
+}
+
+int main(int argc, char *argv[])
+{
+    if (argc > 2) {
+        fprintf(stderr, "Uso: %s [ruta-del-tablero]\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+    Board start;
+    if (!load_board(argc == 2 ? argv[1] : "puzzle.txt", &start)) {
+        return EXIT_FAILURE;
+    }
+    if (!is_solvable(&start)) {
+        puts("El tablero no tiene solución para la meta 0 1 2 / 3 4 5 / 6 7 8.");
+        return EXIT_FAILURE;
+    }
+
+    char input[64];
+    for (;;) {
+        printf("\n(1) Búsqueda en profundidad (DFS)\n"
+               "(2) Búsqueda en anchura (BFS)\n(3) Salir\nOpción: ");
+        fflush(stdout);
+        if (fgets(input, sizeof input, stdin) == NULL) {
+            break;
+        }
+        if (strchr(input, '\n') == NULL && !feof(stdin)) {
+            int ch;
+            while ((ch = getchar()) != '\n' && ch != EOF) {}
+            puts("Opción inválida.");
+            continue;
+        }
+        char *end;
+        long option = strtol(input, &end, 10);
+        while (isspace((unsigned char)*end)) {
+            ++end;
+        }
+        if (*end != '\0' || option < 1 || option > 3) {
+            puts("Opción inválida.");
+        } else if (option == 3) {
+            break;
+        } else {
+            run_search(&start, option);
+        }
+    }
+    return EXIT_SUCCESS;
 }
